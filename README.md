@@ -2,11 +2,15 @@
 
 A car drives through a town with nothing but a stereo camera. This project runs [ORB-SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3) on the images in real time, builds an occupancy map from stereo depth, and lets ROS 2 Nav2 plan paths on that map.
 
-![Occupancy map of KITTI 05 with the driven route and three Nav2 paths](docs/figures/nav_paths_kitti05.png)
+![Animation: the map grows while the car drives, a loop closure repairs a doubled wall, and Nav2 plans three paths](docs/figures/demo_kitti05.gif)
 
-*KITTI 05, 2.2 km. Black is occupied, white is free, grey is unknown. After the drive, Nav2 plans from the vehicle back to three places along the route.*
+*KITTI 05, 2.2 km, one recorded run, played at about 28 times real speed and slowed down at the loop closure. Black is occupied, white is free, grey is unknown. Camera images: KITTI, [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/).*
 
 ## Results
+
+**Nav2 plans on the finished map.** After the drive, it finds paths from the vehicle back to three places along the route, without crossing an occupied cell.
+
+![Occupancy map of KITTI 05 with the driven route and three Nav2 paths](docs/figures/nav_paths_kitti05.png)
 
 **Loop closures repair the map.** When ORB-SLAM3 recognizes a place, it corrects the past trajectory, and the map is rebuilt from the corrected poses. Here drift had drawn one wall twice, about 3 m apart.
 
@@ -107,7 +111,7 @@ build/stereo_runner --vocabulary third_party/ORB_SLAM3/Vocabulary/ORBvoc.txt \
 .venv/bin/python scripts/benchmark.py --dataset kitti --root datasets/kitti --sequences 05 07 --output runs/baseline
 ```
 
-The figures above come from `scripts/make_figures.py`, which lists the saved runs it needs.
+The figures above come from `scripts/make_figures.py` and the animation from `scripts/make_animation.py`. Both list the saved runs they need.
 
 ## How it works
 
@@ -142,6 +146,6 @@ I also apply a [patch](patches/orbslam3-headless.patch) to ORB-SLAM3. Most of it
 The code is released under the [GPL-3.0](LICENSE), as is ORB-SLAM3, which it links to.
 
 - C. Campos, R. Elvira, J. J. Gómez Rodríguez, J. M. M. Montiel and J. D. Tardós, *ORB-SLAM3: An Accurate Open-Source Library for Visual, Visual-Inertial and Multi-Map SLAM*, IEEE Transactions on Robotics, 2021.
-- A. Geiger, P. Lenz and R. Urtasun, *Are we ready for Autonomous Driving? The KITTI Vision Benchmark Suite*, CVPR 2012. The camera image above is from KITTI, licensed under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), not the GPL.
+- A. Geiger, P. Lenz and R. Urtasun, *Are we ready for Autonomous Driving? The KITTI Vision Benchmark Suite*, CVPR 2012. The camera images above are from KITTI, licensed under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), not the GPL.
 - M. Burri et al., *The EuRoC micro aerial vehicle datasets*, International Journal of Robotics Research, 2016.
 - Trajectory evaluation uses [evo](https://github.com/MichaelGrupp/evo).
