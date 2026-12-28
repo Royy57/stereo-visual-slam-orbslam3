@@ -16,7 +16,7 @@ A car drives through a town with nothing but a stereo camera. This project runs 
 
 ![Occupied map cells projected into the camera image](docs/figures/camera_to_map_kitti07.png)
 
-**The trajectory stays close to ground truth.** ATE is the absolute trajectory error (RMSE) after rigid alignment, without fitting scale. Each panel shows the run closest to the median, out of 5 runs for 00 and 05 and 10 for 07. The runs for 00 and 05 were made before our fix to ORB-SLAM3's loop closing (see [How it works](#how-it-works)), those for 07 after it.
+**The trajectory stays close to ground truth.** ATE is the absolute trajectory error (RMSE) after rigid alignment, without fitting scale. Each panel shows the run closest to the median, out of 5 runs for 00 and 05 and 10 for 07. The runs for 00 and 05 were made before my fix to ORB-SLAM3's loop closing (see [How it works](#how-it-works)), those for 07 after it.
 
 ![SLAM trajectories and ground truth on KITTI 00, 05 and 07](docs/figures/trajectories_kitti.png)
 
@@ -125,15 +125,15 @@ flowchart LR
 - **Mapping.** ORB-SLAM3's own map is a sparse point cloud, too thin for navigation. The mapper computes dense stereo depth, fits the road plane, and marks the visible road as free and anything 0.3 to 2 m above it as occupied. It keeps every scan, so the grid can be rebuilt after a loop closure.
 - **Planning.** Nav2's Navfn planner searches the grid, with a safety margin around obstacles.
 
-**What is ORB-SLAM3 and what is ours.** Tracking, loop closing and bundle adjustment are ORB-SLAM3's work, and we use its settings unchanged apart from a number format that stopped the KITTI 00 to 02 file from loading. This repository adds the headless runner, the benchmark, the ROS 2 nodes, the occupancy mapper and the Nav2 setup.
+**What is ORB-SLAM3 and what is mine.** Tracking, loop closing and bundle adjustment are ORB-SLAM3's work, and I use its settings unchanged apart from a number format that stopped the KITTI 00 to 02 file from loading. This repository adds the headless runner, the benchmark, the ROS 2 nodes, the occupancy mapper and the Nav2 setup.
 
-We also apply a [patch](patches/orbslam3-headless.patch) to ORB-SLAM3. Most of it covers building with C++17, running without a display, shutting down cleanly and reading live results. One part changes its loop-closing code: a keyframe pose is now updated while the map is locked. Without this, a loop correction sometimes ended up in the pose of a single frame and made the trajectory jump by about 3 m.
+I also apply a [patch](patches/orbslam3-headless.patch) to ORB-SLAM3. Most of it covers building with C++17, running without a display, shutting down cleanly and reading live results. One part changes its loop-closing code: a keyframe pose is now updated while the map is locked. Without this, a loop correction sometimes ended up in the pose of a single frame and made the trajectory jump by about 3 m.
 
 ## Limitations
 
 - **Recorded drives only.** The data cannot react to commands, so this shows localization, mapping and path planning, not closed-loop driving. The paths are planned after the drive.
 - **Fast motion.** On EuRoC V2_03_difficult, tracking is lost for part of the flight.
-- **EuRoC accuracy.** Our errors on the three EuRoC sequences we tested are higher than those in the ORB-SLAM3 paper. We do not know why.
+- **EuRoC accuracy.** My errors on the three EuRoC sequences I tested are higher than those in the ORB-SLAM3 paper. I do not know why.
 - **Moving cars** can leave traces in the map, and a car waiting at a junction is mapped as an obstacle.
 - **The mapper assumes a road vehicle.** It uses KITTI's camera height and a nearly flat road, and has only been tested on KITTI 05 and 07.
 
