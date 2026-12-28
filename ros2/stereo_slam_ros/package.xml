@@ -3,7 +3,7 @@
   <name>stereo_slam_ros</name>
   <version>0.1.0</version>
   <description>ROS 2 wrapper around ORB-SLAM3 for stereo cameras, with a EuRoC and KITTI player, an occupancy mapper and Nav2 path planning</description>
-  <maintainer email="maintainer@example.com">maintainer</maintainer>
+  <maintainer email="sroyy57@gmail.com">Souvik Roy</maintainer>
   <license>GPL-3.0-or-later</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
