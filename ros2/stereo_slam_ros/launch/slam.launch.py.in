@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Play a recorded sequence through ORB-SLAM3.
+
+  ros2 launch stereo_slam_ros slam.launch.py dataset:=kitti sequence:=datasets/kitti/sequences/07
+"""
+import re
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (DeclareLaunchArgument, EmitEvent, OpaqueFunction, RegisterEventHandler,
+                            TimerAction)
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+REPO = Path("@REPO_DIR@")
+ORB = REPO / "third_party/ORB_SLAM3"
+KITTI_TIME_OFFSET = 1000.0  # KITTI starts at zero, which ROS treats as "no time"
+KITTI_CAMERA_HEIGHT = 1.65  # metres above the road, from the KITTI sensor setup
+
+
+def upstream_settings(dataset, sequence):
+    if dataset == "euroc":
+        return ORB / "Examples/Stereo/EuRoC.yaml"
+    if not re.fullmatch(r"\d\d", sequence.name):
+        raise RuntimeError(f"cannot tell the KITTI sequence number from '{sequence}', set settings:=")
+    number = int(sequence.name)
+    if number <= 2:
+        return REPO / "configs/KITTI00-02.yaml"
+    return ORB / "Examples/Stereo" / ("KITTI03.yaml" if number == 3 else "KITTI04-12.yaml")
+
+
+def setup(context):
+    get = lambda name: LaunchConfiguration(name).perform(context)
+    dataset = get("dataset")
+    if dataset not in ("euroc", "kitti"):
+        raise RuntimeError("dataset must be euroc or kitti")
+    sequence = Path(get("sequence")).resolve()
+    output = str(Path(get("output")).resolve()) if get("output") else ""
+    kitti = dataset == "kitti"
+    slam = Node(
+        package="stereo_slam_ros", executable="slam_node", output="screen",
+        # Global bundle adjustment may still be running at the end of a sequence
+        sigterm_timeout="120", sigkill_timeout="10",
+        parameters=[{
+            "use_sim_time": True,
+            "vocabulary": str(ORB / "Vocabulary/ORBvoc.txt"),
+            "settings": get("settings") or str(upstream_settings(dataset, sequence)),
+            "camera_position": [0.0, 0.0, KITTI_CAMERA_HEIGHT if kitti else 0.0],
+            "output": output,
+        }])
+    player = Node(
+        package="stereo_slam_ros", executable="dataset_player", output="screen",
+        parameters=[{
+            "dataset": dataset,
+            "sequence": str(sequence),
+            "rate": float(get("rate")),
+            "max_frames": int(get("max_frames")),
+            "subscribers": int(get("subscribers")),
+            "time_offset": KITTI_TIME_OFFSET if kitti else 0.0,
+        }])
+    actions = [slam, player,
+               RegisterEventHandler(OnProcessExit(target_action=slam, on_exit=[
+                   EmitEvent(event=Shutdown(reason="SLAM stopped"))]))]
+    if get("rviz") == "true":
+        config = Path(get_package_share_directory("stereo_slam_ros")) / "rviz/slam.rviz"
+        actions.append(Node(package="rviz2", executable="rviz2", arguments=["-d", str(config)],
+                            parameters=[{"use_sim_time": True}]))
+    if get("exit_when_done") == "true":
+        # Images still queued are processed in well under this time
+        actions.append(RegisterEventHandler(OnProcessExit(target_action=player, on_exit=[
+            TimerAction(period=5.0, actions=[EmitEvent(event=Shutdown(reason="sequence done"))])])))
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument("dataset", default_value="kitti", description="euroc or kitti"),
+        DeclareLaunchArgument("sequence", description="sequence folder"),
+        DeclareLaunchArgument("settings", default_value="", description="default: chosen by sequence"),
+        DeclareLaunchArgument("output", default_value="", description="new folder for the results"),
+        DeclareLaunchArgument("rate", default_value="1.0", description="playback speed"),
+        DeclareLaunchArgument("max_frames", default_value="0", description="0 plays all"),
+        DeclareLaunchArgument("subscribers", default_value="1",
+                              description="nodes using both cameras, playback waits for them"),
+        DeclareLaunchArgument("rviz", default_value="false"),
+        DeclareLaunchArgument("exit_when_done", default_value="true"),
+        OpaqueFunction(function=setup),
+    ])

@@ -1,0 +1,75 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 30; 30; 34
+    Fixed Frame: map
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: Occupancy grid
+      Enabled: true
+      Color Scheme: map
+      Draw Behind: true
+      Topic:
+        Value: /map
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+    - Class: rviz_default_plugins/Path
+      Name: Planned path
+      Enabled: true
+      Color: 255; 80; 40
+      Line Style: Billboards
+      Line Width: 0.8
+      Topic:
+        Value: /plan
+        Reliability Policy: Reliable
+        Depth: 1
+    - Class: rviz_default_plugins/TF
+      Name: Frames
+      Enabled: true
+      Marker Scale: 10
+    - Class: rviz_default_plugins/Path
+      Name: Driven path
+      Enabled: true
+      Color: 25; 255; 120
+      Line Style: Billboards
+      Line Width: 0.6
+      Topic:
+        Value: /slam/path
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Map points
+      Enabled: true
+      Color Transformer: FlatColor
+      Color: 200; 200; 210
+      Style: Points
+      Size (Pixels): 2
+      Topic:
+        Value: /slam/map_points
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+    - Class: rviz_default_plugins/Image
+      Name: Left camera
+      Enabled: true
+      Topic:
+        Value: /stereo/left/image_raw
+        Reliability Policy: Reliable
+        Depth: 5
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Top down
+      Scale: 3
+      Target Frame: base_link
+Window Geometry:
+  Width: 1400
+  Height: 900

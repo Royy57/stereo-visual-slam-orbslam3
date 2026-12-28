@@ -1,0 +1,427 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 016e743..cc11512 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -12,21 +12,11 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall   -O3")
+ set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -march=native")
+ set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -march=native")
+ 
+-# Check C++11 or C++0x support
+-include(CheckCXXCompilerFlag)
+-CHECK_CXX_COMPILER_FLAG("-std=c++11" COMPILER_SUPPORTS_CXX11)
+-CHECK_CXX_COMPILER_FLAG("-std=c++0x" COMPILER_SUPPORTS_CXX0X)
+-if(COMPILER_SUPPORTS_CXX11)
+-   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11")
+-   add_definitions(-DCOMPILEDWITHC11)
+-   message(STATUS "Using flag -std=c++11.")
+-elseif(COMPILER_SUPPORTS_CXX0X)
+-   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++0x")
+-   add_definitions(-DCOMPILEDWITHC0X)
+-   message(STATUS "Using flag -std=c++0x.")
+-else()
+-   message(FATAL_ERROR "The compiler ${CMAKE_CXX_COMPILER} has no C++11 support. Please use a different C++ compiler.")
+-endif()
++# C++17 throughout: ROS 2 Humble requires it, and Eigen's aligned allocation
++# differs between C++14 and C++17, so everything that links here must match.
++set(CMAKE_CXX_STANDARD 17)
++set(CMAKE_CXX_STANDARD_REQUIRED ON)
++add_definitions(-DCOMPILEDWITHC11)
+ 
+ LIST(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake_modules)
+ 
+@@ -120,7 +110,7 @@ ${OpenCV_LIBS}
+ ${EIGEN3_LIBS}
+ ${Pangolin_LIBRARIES}
+ ${PROJECT_SOURCE_DIR}/Thirdparty/DBoW2/lib/libDBoW2.so
+-${PROJECT_SOURCE_DIR}/Thirdparty/g2o/lib/libg2o.so
++g2o
+ -lboost_serialization
+ -lcrypto
+ )
+@@ -136,6 +126,11 @@ if(realsense2_FOUND)
+ endif()
+ 
+ 
++option(ORB_SLAM3_BUILD_EXAMPLES "Build the upstream example programs" ON)
++if(NOT ORB_SLAM3_BUILD_EXAMPLES)
++  return()
++endif()
++
+ # Build examples
+ 
+ # RGB-D examples
+diff --git a/include/LoopClosing.h b/include/LoopClosing.h
+index c9ccb26..1be4d6e 100644
+--- a/include/LoopClosing.h
++++ b/include/LoopClosing.h
+@@ -20,6 +20,7 @@
+ #ifndef LOOPCLOSING_H
+ #define LOOPCLOSING_H
+ 
++#include <atomic>
+ #include "KeyFrame.h"
+ #include "LocalMapping.h"
+ #include "Atlas.h"
+@@ -78,6 +79,14 @@ public:
+         return mbFinishedGBA;
+     }   
+ 
++    // Aborted global BA threads are detached, so mbRunningGBA alone does not
++    // tell whether one is still touching the map.
++    int ActiveGBAThreads() const { return mnActiveGBA; }
++
++    // One entry per accepted loop closure or map merge. Read after Shutdown().
++    struct PlaceRecognition { double currentTime; double matchedTime; bool isMerge; };
++    std::vector<PlaceRecognition> GetPlaceRecognitions() const;
++
+     void RequestFinish();
+ 
+     bool isFinished();
+@@ -218,12 +227,13 @@ protected:
+     bool mbStopGBA;
+     std::mutex mMutexGBA;
+     std::thread* mpThreadGBA;
++    std::atomic<int> mnActiveGBA{0};
+ 
+     // Fix scale in the stereo/RGB-D case
+     bool mbFixScale;
+ 
+ 
+-    bool mnFullBAIdx;
++    int mnFullBAIdx;
+ 
+ 
+ 
+diff --git a/include/System.h b/include/System.h
+index 872c86e..5cfde92 100644
+--- a/include/System.h
++++ b/include/System.h
+@@ -140,6 +140,31 @@ public:
+     void Shutdown();
+     bool isShutDown();
+ 
++    // Read-only results. Call after Shutdown().
++    struct PoseRecord { double timestamp; unsigned long mapId; Sophus::SE3f Twc; };
++    struct MapRecord { unsigned long id; size_t keyFrames; size_t mapPoints; };
++    // Final pose of every stored frame, in the coordinates of its own map.
++    // Includes frames in state RECENTLY_LOST: filter by tracking state.
++    std::vector<PoseRecord> GetFrameTrajectory();
++    std::vector<PoseRecord> GetKeyFrameTrajectory();
++    std::vector<MapRecord> GetMapRecords();
++    // One entry per accepted loop closure or map merge
++    struct PlaceRecord { double currentTime; double matchedTime; bool isMerge; };
++    std::vector<PlaceRecord> GetPlaceRecognitions();
++
++    // Live results. Call between TrackStereo() calls, from the same thread.
++    // An anchor stores a frame pose relative to its reference keyframe, so the
++    // pose it resolves to follows every later correction of the map.
++    struct FrameAnchor { KeyFrame* pRefKF = nullptr; Sophus::SE3f Tcr; };
++    struct LivePose { bool valid = false; double timestamp = 0; unsigned long mapId = 0; Sophus::SE3f Twc; };
++    // Anchor of the frame just tracked. Empty if that frame has no pose.
++    FrameAnchor GetLastFrameAnchor(double timestamp);
++    // Current poses of several anchors, all read from the same state of the map
++    std::vector<LivePose> ResolveAnchors(const std::vector<FrameAnchor> &vAnchors);
++    // Active map only
++    std::vector<LivePose> GetLiveKeyFrames();
++    std::vector<Eigen::Vector3f> GetLiveMapPoints();
++
+     // Save camera trajectory in the TUM RGB-D dataset format.
+     // Only for stereo and RGB-D. This method does not work for monocular.
+     // Call first Shutdown()
+@@ -194,6 +219,7 @@ public:
+ 
+ private:
+ 
++    void FinishViewer();
+     void SaveAtlas(int type);
+     bool LoadAtlas(int type);
+ 
+@@ -234,7 +260,7 @@ private:
+     // The Tracking thread "lives" in the main execution thread that creates the System object.
+     std::thread* mptLocalMapping;
+     std::thread* mptLoopClosing;
+-    std::thread* mptViewer;
++    std::thread* mptViewer = nullptr;
+ 
+     // Reset flag
+     std::mutex mMutexReset;
+@@ -248,6 +274,8 @@ private:
+ 
+     // Shutdown flag
+     bool mbShutDown;
++    bool mbThreadsJoined = false;
++    std::mutex mMutexShutdown;
+ 
+     // Tracking state
+     int mTrackingState;
+diff --git a/src/LoopClosing.cc b/src/LoopClosing.cc
+index 319afb5..50ec084 100644
+--- a/src/LoopClosing.cc
++++ b/src/LoopClosing.cc
+@@ -298,7 +298,8 @@ void LoopClosing::Run()
+ 
+         ResetIfRequested();
+ 
+-        if(CheckFinish()){
++        // Finish only after the queued keyframes have been processed
++        if(CheckFinish() && !(mbActiveLC && CheckNewKeyFrames())){
+             break;
+         }
+ 
+@@ -1019,7 +1020,6 @@ void LoopClosing::CorrectLoop()
+ 
+     // Update keyframe pose with corrected Sim3. First transform Sim3 to SE3 (scale translation)
+     Sophus::SE3d correctedTcw(mg2oLoopScw.rotation(),mg2oLoopScw.translation() / mg2oLoopScw.scale());
+-    mpCurrentKF->SetPose(correctedTcw.cast<float>());
+ 
+     Map* pLoopMap = mpCurrentKF->GetMap();
+ 
+@@ -1040,6 +1040,10 @@ void LoopClosing::CorrectLoop()
+         // Get Map Mutex
+         unique_lock<mutex> lock(pLoopMap->mMutexMapUpdate);
+ 
++        // Under the lock: tracking stores frame poses relative to this keyframe, and
++        // moving it halfway through a frame puts the loop correction into that pose
++        mpCurrentKF->SetPose(correctedTcw.cast<float>());
++
+         const bool bImuInit = pLoopMap->isImuInitialized();
+ 
+         for(vector<KeyFrame*>::iterator vit=mvpCurrentConnectedKFs.begin(), vend=mvpCurrentConnectedKFs.end(); vit!=vend; vit++)
+@@ -2267,6 +2271,13 @@ void LoopClosing::ResetIfRequested()
+ 
+ void LoopClosing::RunGlobalBundleAdjustment(Map* pActiveMap, unsigned long nLoopKF)
+ {  
++    struct ActiveGuard
++    {
++        std::atomic<int> &n;
++        explicit ActiveGuard(std::atomic<int> &count): n(count) { ++n; }
++        ~ActiveGuard() { --n; }
++    } activeGuard(mnActiveGBA);
++
+     Verbose::PrintMess("Starting Global Bundle Adjustment", Verbose::VERBOSITY_NORMAL);
+ 
+ #ifdef REGISTER_TIMES
+@@ -2510,6 +2521,14 @@ void LoopClosing::RunGlobalBundleAdjustment(Map* pActiveMap, unsigned long nLoop
+     }
+ }
+ 
++std::vector<LoopClosing::PlaceRecognition> LoopClosing::GetPlaceRecognitions() const
++{
++    std::vector<PlaceRecognition> v;
++    for(size_t i=0; i<vnPR_TypeRecogn.size(); i++)
++        v.push_back({vdPR_CurrentTime[i], vdPR_MatchedTime[i], vnPR_TypeRecogn[i]==1});
++    return v;
++}
++
+ void LoopClosing::RequestFinish()
+ {
+     unique_lock<mutex> lock(mMutexFinish);
+diff --git a/src/Settings.cc b/src/Settings.cc
+index 93a50be..0f321dd 100644
+--- a/src/Settings.cc
++++ b/src/Settings.cc
+@@ -550,7 +550,9 @@ namespace ORB_SLAM3 {
+             output << " ]" << endl;
+         }
+ 
+-        if(settings.sensor_ == System::STEREO || settings.sensor_ == System::IMU_STEREO){
++        // Rectified input has no separate camera 2, so its pointers are never set
++        if((settings.sensor_ == System::STEREO || settings.sensor_ == System::IMU_STEREO) &&
++            settings.cameraType_ != Settings::Rectified){
+             output << "\t-Camera 2 parameters (";
+             if(settings.cameraType_ == Settings::PinHole || settings.cameraType_ ==  Settings::Rectified){
+                 output << "Pinhole";
+diff --git a/src/System.cc b/src/System.cc
+index 60d9c51..037da44 100644
+--- a/src/System.cc
++++ b/src/System.cc
+@@ -521,29 +521,26 @@ void System::Shutdown()
+ 
+     cout << "Shutdown" << endl;
+ 
+-    mpLocalMapper->RequestFinish();
+-    mpLoopCloser->RequestFinish();
+-    /*if(mpViewer)
++    unique_lock<mutex> lockShutdown(mMutexShutdown);
++    if(mbThreadsJoined)
+     {
+-        mpViewer->RequestFinish();
+-        while(!mpViewer->isFinished())
+-            usleep(5000);
+-    }*/
++        FinishViewer();
++        return;
++    }
+ 
+-    // Wait until all thread have effectively stopped
+-    /*while(!mpLocalMapper->isFinished() || !mpLoopCloser->isFinished() || mpLoopCloser->isRunningGBA())
+-    {
+-        if(!mpLocalMapper->isFinished())
+-            cout << "mpLocalMapper is not finished" << endl;*/
+-        /*if(!mpLoopCloser->isFinished())
+-            cout << "mpLoopCloser is not finished" << endl;
+-        if(mpLoopCloser->isRunningGBA()){
+-            cout << "mpLoopCloser is running GBA" << endl;
+-            cout << "break anyway..." << endl;
+-            break;
+-        }*/
+-        /*usleep(5000);
+-    }*/
++    // Let queued work complete, then stop the threads in dependency order: loop
++    // closing and global BA both need a live local mapper to pause.
++    while(mpLocalMapper->KeyframesInQueue()>0 || !mpLocalMapper->AcceptKeyFrames())
++        usleep(1000);
++    mpLoopCloser->RequestFinish();
++    mptLoopClosing->join();
++    while(mpLoopCloser->isRunningGBA() || mpLoopCloser->ActiveGBAThreads()>0)
++        usleep(1000);
++    mpLocalMapper->RequestFinish();
++    mptLocalMapping->join();
++    mbThreadsJoined = true;
++
++    FinishViewer();
+ 
+     if(!mStrSaveAtlasToFile.empty())
+     {
+@@ -561,6 +558,141 @@ void System::Shutdown()
+ 
+ }
+ 
++void System::FinishViewer()
++{
++    // The viewer's own Stop button calls Shutdown() from the viewer thread
++    if(!mptViewer || !mptViewer->joinable() || mptViewer->get_id()==std::this_thread::get_id())
++        return;
++    mpViewer->RequestFinish();
++    mptViewer->join();
++}
++
++std::vector<System::PoseRecord> System::GetFrameTrajectory()
++{
++    // Keyframes that a map reset removed still exist but have no valid pose
++    std::set<KeyFrame*> spValid;
++    for(Map* pMap : mpAtlas->GetAllMaps())
++        for(KeyFrame* pKF : pMap->GetAllKeyFrames())
++            spValid.insert(pKF);
++
++    std::vector<PoseRecord> vRecords;
++    auto lRit = mpTracker->mlpReferences.begin();
++    auto lT = mpTracker->mlFrameTimes.begin();
++    auto lbL = mpTracker->mlbLost.begin();
++    for(auto lit=mpTracker->mlRelativeFramePoses.begin(); lit!=mpTracker->mlRelativeFramePoses.end(); lit++, lRit++, lT++, lbL++)
++    {
++        // A frame without a pose is stored as a copy of the previous entry
++        if(*lbL || (!vRecords.empty() && vRecords.back().timestamp==*lT))
++            continue;
++
++        // If the reference keyframe was culled, use its parent in the spanning tree
++        KeyFrame* pKF = *lRit;
++        Sophus::SE3f Trw;
++        while(pKF && pKF->isBad())
++        {
++            Trw = Trw * pKF->mTcp;
++            pKF = pKF->GetParent();
++        }
++        if(!pKF || !spValid.count(pKF))
++            continue;
++
++        vRecords.push_back({*lT, pKF->GetMap()->GetId(), ((*lit) * Trw * pKF->GetPose()).inverse()});
++    }
++    return vRecords;
++}
++
++std::vector<System::PoseRecord> System::GetKeyFrameTrajectory()
++{
++    std::vector<PoseRecord> vRecords;
++    for(Map* pMap : mpAtlas->GetAllMaps())
++    {
++        vector<KeyFrame*> vpKFs = pMap->GetAllKeyFrames();
++        sort(vpKFs.begin(),vpKFs.end(),KeyFrame::lId);
++        for(KeyFrame* pKF : vpKFs)
++            if(!pKF->isBad())
++                vRecords.push_back({pKF->mTimeStamp, pMap->GetId(), pKF->GetPoseInverse()});
++    }
++    return vRecords;
++}
++
++std::vector<System::MapRecord> System::GetMapRecords()
++{
++    std::vector<MapRecord> vRecords;
++    for(Map* pMap : mpAtlas->GetAllMaps())
++        vRecords.push_back({pMap->GetId(), pMap->GetAllKeyFrames().size(), pMap->GetAllMapPoints().size()});
++    return vRecords;
++}
++
++std::vector<System::PlaceRecord> System::GetPlaceRecognitions()
++{
++    std::vector<PlaceRecord> vRecords;
++    for(const LoopClosing::PlaceRecognition &p : mpLoopCloser->GetPlaceRecognitions())
++        vRecords.push_back({p.currentTime, p.matchedTime, p.isMerge});
++    return vRecords;
++}
++
++System::FrameAnchor System::GetLastFrameAnchor(double timestamp)
++{
++    FrameAnchor anchor;
++    // A frame without a pose is stored as a copy of the previous entry
++    if(mpTracker->mlFrameTimes.empty() || mpTracker->mlFrameTimes.back()!=timestamp)
++        return anchor;
++    anchor.pRefKF = mpTracker->mlpReferences.back();
++    anchor.Tcr = mpTracker->mlRelativeFramePoses.back();
++    return anchor;
++}
++
++std::vector<System::LivePose> System::ResolveAnchors(const std::vector<FrameAnchor> &vAnchors)
++{
++    std::vector<LivePose> vPoses(vAnchors.size());
++    unique_lock<mutex> lock(mpAtlas->GetCurrentMap()->mMutexMapUpdate);
++    for(size_t i=0; i<vAnchors.size(); i++)
++    {
++        // If the reference keyframe was culled, use its parent in the spanning tree
++        KeyFrame* pKF = vAnchors[i].pRefKF;
++        Sophus::SE3f Tcr = vAnchors[i].Tcr;
++        while(pKF && pKF->isBad())
++        {
++            Tcr = Tcr * pKF->mTcp;
++            pKF = pKF->GetParent();
++        }
++        // Keyframes of a map that was reset have no map
++        Map* pMap = pKF ? pKF->GetMap() : nullptr;
++        if(!pMap)
++            continue;
++        vPoses[i].valid = true;
++        vPoses[i].timestamp = pKF->mTimeStamp;
++        vPoses[i].mapId = pMap->GetId();
++        vPoses[i].Twc = (Tcr * pKF->GetPose()).inverse();
++    }
++    return vPoses;
++}
++
++std::vector<System::LivePose> System::GetLiveKeyFrames()
++{
++    Map* pMap = mpAtlas->GetCurrentMap();
++    unique_lock<mutex> lock(pMap->mMutexMapUpdate);
++    vector<KeyFrame*> vpKFs = pMap->GetAllKeyFrames();
++    sort(vpKFs.begin(),vpKFs.end(),KeyFrame::lId);
++    std::vector<LivePose> vPoses;
++    vPoses.reserve(vpKFs.size());
++    for(KeyFrame* pKF : vpKFs)
++        if(!pKF->isBad())
++            vPoses.push_back({true, pKF->mTimeStamp, pMap->GetId(), pKF->GetPoseInverse()});
++    return vPoses;
++}
++
++std::vector<Eigen::Vector3f> System::GetLiveMapPoints()
++{
++    Map* pMap = mpAtlas->GetCurrentMap();
++    unique_lock<mutex> lock(pMap->mMutexMapUpdate);
++    std::vector<Eigen::Vector3f> vPoints;
++    for(MapPoint* pMP : pMap->GetAllMapPoints())
++        if(pMP && !pMP->isBad())
++            vPoints.push_back(pMP->GetWorldPos());
++    return vPoints;
++}
++
+ bool System::isShutDown() {
+     unique_lock<mutex> lock(mMutexReset);
+     return mbShutDown;
